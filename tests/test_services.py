@@ -37,8 +37,18 @@ class ServiceTests(HomeAssistantTestCase):
 
     async def test_concurrent_requests_batch_account_polls(self):
         self.setup_service()
-        self.client.vehicles = AsyncMock(return_value=[])
-        await asyncio.gather(*(self.call(self.entry.entry_id) for _ in range(5)))
+        callers = 5
+
+        async def vehicles():
+            # Model an in-flight API request. An immediate mock can finish before
+            # all service handlers have joined, making a second poll legitimate.
+            async with asyncio.timeout(5):
+                while len(self.coordinator._refresh_waiters) < callers:
+                    await asyncio.sleep(0)
+            return []
+
+        self.client.vehicles = AsyncMock(side_effect=vehicles)
+        await asyncio.gather(*(self.call(self.entry.entry_id) for _ in range(callers)))
         self.client.vehicles.assert_awaited_once_with()
         self.assertEqual(self.coordinator.data, {"status": "no_vehicles", "cars": {}})
 
